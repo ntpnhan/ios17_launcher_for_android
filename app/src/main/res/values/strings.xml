@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">iOS Launcher</string>
+    <string name="search_hint">Tìm kiếm</string>
+    <string name="spotlight_hint">Tìm ứng dụng…</string>
+    <string name="spotlight_suggested">Đề xuất</string>
+    <string name="spotlight_no_results">Không tìm thấy ứng dụng phù hợp</string>
+    <string name="done">Xong</string>
+    <string name="add_widget">Thêm Widget</string>
+    <string name="settings_title">Cài đặt Launcher</string>
+    <string name="hidden_apps_title">Ứng dụng đã ẩn</string>
+    <string name="app_library_categories">Thư mục nhóm</string>
+    <string name="app_library_az">Danh sách A–Z</string>
+    <string name="folder_default_name">Thư mục</string>
+    <string name="cancel">Hủy</string>
+    <string name="save">Lưu</string>
+    <string name="reset_default">Mặc định</string>
+</resources>

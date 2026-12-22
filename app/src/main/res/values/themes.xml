@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.IOSLauncher" parent="Theme.Material3.Light.NoActionBar">
+        <item name="colorPrimary">@color/ios_blue</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+    <style name="Theme.IOSLauncher.Home" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowShowWallpaper">true</item>
+        <item name="android:colorBackgroundCacheHint">@null</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowTranslucentStatus">false</item>
+        <item name="android:windowTranslucentNavigation">false</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:enforceNavigationBarContrast" xmlns:tools="http://schemas.android.com/tools" tools:targetApi="q">false</item>
+        <item name="android:enforceStatusBarContrast" xmlns:tools="http://schemas.android.com/tools" tools:targetApi="q">false</item>
+    </style>
+
+    <style name="Theme.IOSLauncher.Settings" parent="Theme.Material3.Light.NoActionBar">
+        <item name="colorPrimary">@color/ios_blue</item>
+        <item name="android:windowBackground">@color/ios_bg_grouped</item>
+        <item name="android:statusBarColor">@color/ios_bg_grouped</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>
