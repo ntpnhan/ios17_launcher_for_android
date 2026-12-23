@@ -18,7 +18,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -35,11 +34,16 @@ import com.personal.ioslauncher.R
 import com.personal.ioslauncher.data.model.AppInfo
 import com.personal.ioslauncher.data.model.HomeItem
 import com.personal.ioslauncher.data.model.HomePage
+import com.personal.ioslauncher.data.model.IOSWidgetType
 import com.personal.ioslauncher.data.model.LauncherLayout
+import com.personal.ioslauncher.service.LauncherNotificationService
 import com.personal.ioslauncher.ui.applibrary.AppLibraryFragment
+import com.personal.ioslauncher.ui.controlcenter.ControlCenterOverlayView
 import com.personal.ioslauncher.ui.settings.EditAppDialog
 import com.personal.ioslauncher.ui.settings.SettingsActivity
 import com.personal.ioslauncher.ui.spotlight.SpotlightOverlayView
+import com.personal.ioslauncher.ui.today.TodayViewFragment
+import com.personal.ioslauncher.ui.widget.IOSBuiltInWidgetView
 import com.personal.ioslauncher.ui.widget.LauncherAppWidgetHost
 import com.personal.ioslauncher.ui.widget.WidgetPickerDialog
 import kotlinx.coroutines.launch
@@ -51,6 +55,7 @@ class LauncherActivity : AppCompatActivity() {
     private lateinit var app: IOSLauncherApp
     private lateinit var appWidgetManager: AppWidgetManager
     private lateinit var appWidgetHost: LauncherAppWidgetHost
+    private var launcherApps: LauncherApps? = null
 
     private lateinit var rootFrame: FrameLayout
     private lateinit var mainColumn: LinearLayout
@@ -59,9 +64,11 @@ class LauncherActivity : AppCompatActivity() {
     private lateinit var indicatorRow: LinearLayout
     private lateinit var dockView: DockView
     private lateinit var spotlightView: SpotlightOverlayView
+    private lateinit var controlCenterView: ControlCenterOverlayView
 
     private var layoutData: LauncherLayout = LauncherLayout(mutableListOf(HomePage(0)))
     private var editMode = false
+    private var hasInitializedStartPage = false
     private var pendingIconEditKey: String? = null
     private var pendingWidgetInfo: Triple<Int, AppWidgetProviderInfo, Pair<Int, Int>>? = null
     private val widgetHostViews = mutableMapOf<Int, AppWidgetHostView>()
@@ -139,17 +146,23 @@ class LauncherActivity : AppCompatActivity() {
         }
     }
 
+    private fun todayOffset(): Int = if (app.settingsStore.loadSettings().enableTodayView) 1 else 0
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         app = application as IOSLauncherApp
         appWidgetManager = AppWidgetManager.getInstance(this)
         appWidgetHost = LauncherAppWidgetHost(this, LauncherAppWidgetHost.HOST_ID)
+        launcherApps = getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
 
         buildViews()
         setupGestures()
         setupBackPress()
 
         app.appRepository.registerPackageCallback(packageCallback)
+        LauncherNotificationService.onBadgesChanged = {
+            runOnUiThread { refreshVisiblePages() }
+        }
         reloadAll()
     }
 
@@ -181,8 +194,15 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        LauncherNotificationService.onBadgesChanged = null
         app.appRepository.unregisterPackageCallback(packageCallback)
         super.onDestroy()
+    }
+
+    fun openSpotlight() {
+        if (!controlCenterView.isShowing()) {
+            spotlightView.show()
+        }
     }
 
     private fun buildViews() {
@@ -232,7 +252,7 @@ class LauncherActivity : AppCompatActivity() {
         editToolbar.addView(doneBtn)
         mainColumn.addView(editToolbar)
 
-        // ViewPager2: Home pages + AppLibrary page
+        // ViewPager2: [TodayView?] + Home pages + AppLibrary page
         viewPager = ViewPager2(this).apply {
             id = View.generateViewId()
             layoutParams = LinearLayout.LayoutParams(
@@ -242,10 +262,12 @@ class LauncherActivity : AppCompatActivity() {
         }
         viewPager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
             override fun onPageSelected(position: Int) {
+                val offset = todayOffset()
+                val isToday = offset == 1 && position == 0
+                val isAppLibrary = position >= offset + layoutData.pages.size
+                dockView.visibility = if (isToday || isAppLibrary) View.GONE else View.VISIBLE
+                indicatorRow.visibility = if (isToday || isAppLibrary) View.GONE else View.VISIBLE
                 updateIndicators(position)
-                val isAppLibrary = position >= layoutData.pages.size
-                dockView.visibility = if (isAppLibrary) View.GONE else View.VISIBLE
-                indicatorRow.visibility = if (isAppLibrary) View.GONE else View.VISIBLE
             }
         })
         mainColumn.addView(viewPager)
@@ -292,10 +314,22 @@ class LauncherActivity : AppCompatActivity() {
             ViewGroup.LayoutParams.MATCH_PARENT
         ))
 
+        // iOS 17 Control Center overlay
+        controlCenterView = ControlCenterOverlayView(this).apply {
+            onOpenSettings = {
+                settingsLauncher.launch(Intent(this@LauncherActivity, SettingsActivity::class.java))
+            }
+        }
+        rootFrame.addView(controlCenterView, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+
         ViewCompat.setOnApplyWindowInsetsListener(rootFrame) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             mainColumn.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             spotlightView.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            controlCenterView.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
 
@@ -310,13 +344,24 @@ class LauncherActivity : AppCompatActivity() {
                 velocityX: Float,
                 velocityY: Float
             ): Boolean {
-                if (e1 == null || spotlightView.isShowing() || editMode) return false
-                val onHomePage = viewPager.currentItem < layoutData.pages.size
+                if (e1 == null || spotlightView.isShowing() || controlCenterView.isShowing() || editMode) {
+                    return false
+                }
+                val offset = todayOffset()
+                val pos = viewPager.currentItem
+                val onHomePage = pos in offset until (offset + layoutData.pages.size)
                 if (!onHomePage) return false
+
                 val dy = e2.y - e1.y
                 val dx = e2.x - e1.x
                 if (dy > dp(70) && abs(dy) > abs(dx) * 1.4f && velocityY > 250f) {
-                    spotlightView.show()
+                    val screenWidth = resources.displayMetrics.widthPixels
+                    // Top-right 35% swipe down opens iOS 17 Control Center; elsewhere opens Spotlight
+                    if (e1.x > screenWidth * 0.65f && e1.y < resources.displayMetrics.heightPixels * 0.45f) {
+                        controlCenterView.show()
+                    } else {
+                        spotlightView.show()
+                    }
                     return true
                 }
                 return false
@@ -325,7 +370,7 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (!spotlightView.isShowing()) {
+        if (!spotlightView.isShowing() && !controlCenterView.isShowing()) {
             gestureDetector.onTouchEvent(ev)
         }
         return super.dispatchTouchEvent(ev)
@@ -334,11 +379,12 @@ class LauncherActivity : AppCompatActivity() {
     private fun setupBackPress() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                val homePos = todayOffset()
                 when {
+                    controlCenterView.isShowing() -> controlCenterView.hide()
                     spotlightView.isShowing() -> spotlightView.hide()
                     editMode -> setEditMode(false)
-                    viewPager.currentItem != 0 -> viewPager.setCurrentItem(0, true)
-                    // Do nothing on home screen page 0 (standard Android launcher behavior)
+                    viewPager.currentItem != homePos -> viewPager.setCurrentItem(homePos, true)
                 }
             }
         })
@@ -350,7 +396,9 @@ class LauncherActivity : AppCompatActivity() {
             val visibleApps = app.appRepository.loadApps(includeHidden = false)
             val saved = app.layoutStorage.loadLayout()
             layoutData = if (saved == null) {
-                LayoutStorageHelper.buildDefault(visibleApps, settings).also {
+                com.personal.ioslauncher.data.repo.LayoutStorage.buildDefaultLayout(
+                    visibleApps, settings.gridColumns, settings.gridRows
+                ).also {
                     app.layoutStorage.saveLayout(it)
                 }
             } else {
@@ -391,12 +439,11 @@ class LauncherActivity : AppCompatActivity() {
                         presentKeys.addAll(item.appKeys)
                         if (item.appKeys.isEmpty()) it.remove()
                     }
-                    is HomeItem.WidgetItem -> Unit
+                    is HomeItem.WidgetItem, is HomeItem.BuiltInWidgetItem -> Unit
                 }
             }
         }
 
-        // Add any newly installed / unhidden apps
         val missing = visibleApps.filter { it.componentKey !in presentKeys }
         for (appInfo in missing) {
             val (pageIdx, x, y) = findFirstEmptyCell(layout, cols, rows, 1, 1)
@@ -406,7 +453,6 @@ class LauncherActivity : AppCompatActivity() {
             )
         }
 
-        // Remove empty trailing pages (keep at least 1)
         while (layout.pages.size > 1 && layout.pages.last().items.isEmpty()) {
             layout.pages.removeAt(layout.pages.lastIndex)
         }
@@ -414,19 +460,31 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     private fun rebuildPagerAdapter() {
-        val pageCount = layoutData.pages.size
-        val current = viewPager.currentItem.coerceIn(0, pageCount)
+        val offset = todayOffset()
+        val homeCount = layoutData.pages.size
+        val totalCount = offset + homeCount + 1 // [Today?] + Home + App Library
+        val target = if (!hasInitializedStartPage) {
+            hasInitializedStartPage = true
+            offset // open directly on first Home page, just like iOS 17
+        } else {
+            viewPager.currentItem.coerceIn(0, totalCount - 1)
+        }
+
         viewPager.adapter = object : FragmentStateAdapter(this) {
-            override fun getItemCount(): Int = pageCount + 1 // + App Library
+            override fun getItemCount(): Int = totalCount
             override fun createFragment(position: Int): Fragment {
-                return if (position < pageCount) {
-                    HomePageFragment.newInstance(position)
-                } else {
-                    AppLibraryFragment()
+                return when {
+                    offset == 1 && position == 0 -> TodayViewFragment()
+                    position < offset + homeCount -> HomePageFragment.newInstance(position - offset)
+                    else -> AppLibraryFragment()
                 }
             }
         }
-        viewPager.setCurrentItem(current, false)
+        viewPager.setCurrentItem(target, false)
+        val isToday = offset == 1 && target == 0
+        val isAppLibrary = target >= offset + homeCount
+        dockView.visibility = if (isToday || isAppLibrary) View.GONE else View.VISIBLE
+        indicatorRow.visibility = if (isToday || isAppLibrary) View.GONE else View.VISIBLE
     }
 
     private fun refreshVisiblePages() {
@@ -434,6 +492,7 @@ class LauncherActivity : AppCompatActivity() {
             when (f) {
                 is HomePageFragment -> f.refreshContent()
                 is AppLibraryFragment -> f.refreshContent()
+                is TodayViewFragment -> f.refreshContent()
             }
         }
         refreshDock()
@@ -446,17 +505,25 @@ class LauncherActivity : AppCompatActivity() {
             appRepository = app.appRepository,
             iconCache = app.iconCacheManager,
             editMode = editMode,
-            lowRamMode = settings.lowRamMode
+            lowRamMode = settings.lowRamMode,
+            darkGlass = settings.darkGlassTheme,
+            showBadges = settings.showNotificationBadges
         )
     }
 
     private fun updateIndicators(position: Int) {
+        val settings = app.settingsStore.loadSettings()
+        val offset = todayOffset()
+        val homePos = position - offset
+
         indicatorRow.removeAllViews()
         val searchPill = TextView(this).apply {
             text = "⌕  ${getString(R.string.search_hint)}"
             textSize = 12.5f
             setTextColor(Color.WHITE)
-            setBackgroundResource(R.drawable.bg_search_pill)
+            setBackgroundResource(
+                if (settings.darkGlassTheme) R.drawable.bg_search_pill_dark else R.drawable.bg_search_pill
+            )
             setPadding(dp(14), dp(5), dp(14), dp(5))
             setOnClickListener { spotlightView.show() }
         }
@@ -471,8 +538,8 @@ class LauncherActivity : AppCompatActivity() {
             for (i in 0 until layoutData.pages.size) {
                 val dot = TextView(this).apply {
                     text = "●"
-                    textSize = if (i == position) 9f else 7f
-                    setTextColor(if (i == position) Color.WHITE else 0x66FFFFFF)
+                    textSize = if (i == homePos) 9f else 7f
+                    setTextColor(if (i == homePos) Color.WHITE else 0x66FFFFFF)
                     setPadding(dp(3), 0, dp(3), 0)
                 }
                 dots.addView(dot)
@@ -529,13 +596,35 @@ class LauncherActivity : AppCompatActivity() {
                 handleDropOnItem(payload, targetPage, targetItem)
             }
             override fun onDragEdge(direction: Int) {
-                val next = viewPager.currentItem + direction
-                if (next in 0 until layoutData.pages.size) {
-                    viewPager.setCurrentItem(next, true)
+                val offset = todayOffset()
+                val currentHome = viewPager.currentItem - offset
+                val nextHome = currentHome + direction
+                if (nextHome in 0 until layoutData.pages.size) {
+                    viewPager.setCurrentItem(offset + nextHome, true)
                 } else if (direction > 0 && layoutData.pages.size < 8) {
                     layoutData.pages.add(HomePage(layoutData.pages.size))
                     rebuildPagerAdapter()
-                    viewPager.setCurrentItem(layoutData.pages.lastIndex, true)
+                    viewPager.setCurrentItem(offset + layoutData.pages.lastIndex, true)
+                }
+            }
+            override fun onBuiltInWidgetUpdated() {
+                refreshVisiblePages()
+            }
+            override fun onBuiltInWidgetTap(type: IOSWidgetType) {
+                when (type) {
+                    IOSWidgetType.CLOCK_2X2 -> try {
+                        startActivity(Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (_: Exception) {
+                    }
+                    IOSWidgetType.CALENDAR_2X2 -> try {
+                        startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALENDAR).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (_: Exception) {
+                    }
+                    IOSWidgetType.BATTERY_2X2 -> try {
+                        startActivity(Intent(Intent.ACTION_POWER_USAGE_SUMMARY).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (_: Exception) {
+                    }
+                    IOSWidgetType.NOTES_4X2 -> Unit
                 }
             }
         }
@@ -544,6 +633,7 @@ class LauncherActivity : AppCompatActivity() {
             pageIndex = pageIndex,
             items = page.items,
             settings = settings,
+            settingsStore = app.settingsStore,
             editMode = editMode,
             appRepository = app.appRepository,
             iconCache = app.iconCacheManager,
@@ -575,143 +665,156 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     fun showAppQuickActions(appInfo: AppInfo, anchor: View) {
-        val popup = PopupMenu(this, anchor)
-        popup.menu.add(0, 1, 0, "Sửa tên / đổi icon")
-        popup.menu.add(0, 2, 1, "Ẩn ứng dụng")
-        popup.menu.add(0, 3, 2, "Thông tin ứng dụng")
-        popup.menu.add(0, 4, 3, "Gỡ cài đặt")
-        popup.setOnMenuItemClickListener { item ->
-            when (item.itemId) {
-                1 -> openEditAppDialog(appInfo)
-                2 -> {
+        val icon = app.iconCacheManager.getIcon(appInfo, app.appRepository, dp(48))
+        val shortcuts = IOSContextMenuDialog.queryAppShortcuts(this, appInfo.packageName)
+        IOSContextMenuDialog.show(
+            context = this,
+            anchor = anchor,
+            title = appInfo.label,
+            iconBitmap = icon,
+            shortcuts = shortcuts,
+            launcherApps = launcherApps,
+            actions = listOf(
+                IOSContextMenuDialog.Action("Sửa tên / đổi icon") { openEditAppDialog(appInfo) },
+                IOSContextMenuDialog.Action("Ẩn ứng dụng") {
                     app.settingsStore.setAppHidden(appInfo.componentKey, true)
                     reloadAll()
+                },
+                IOSContextMenuDialog.Action("Thông tin ứng dụng") {
+                    app.appRepository.openAppInfo(appInfo.packageName)
+                },
+                IOSContextMenuDialog.Action("Gỡ cài đặt", destructive = true) {
+                    app.appRepository.uninstallApp(appInfo.packageName)
                 }
-                3 -> app.appRepository.openAppInfo(appInfo.packageName)
-                4 -> app.appRepository.uninstallApp(appInfo.packageName)
-            }
-            true
-        }
-        popup.show()
+            )
+        )
     }
 
     private fun showHomeItemMenu(pageIndex: Int, item: HomeItem, anchor: View) {
         val locked = app.settingsStore.loadSettings().lockLayout
-        val popup = PopupMenu(this, anchor)
+        val actions = mutableListOf<IOSContextMenuDialog.Action>()
         if (!locked) {
-            popup.menu.add(0, 1, 0, if (editMode) "Xong sắp xếp" else "Sắp xếp màn hình")
+            actions.add(IOSContextMenuDialog.Action(if (editMode) "Xong sắp xếp" else "Sắp xếp màn hình") {
+                setEditMode(!editMode)
+            })
         }
+
         when (item) {
             is HomeItem.AppShortcut -> {
                 val info = app.appRepository.getApp(item.componentKey) ?: return
-                popup.menu.add(0, 2, 1, "Sửa tên / đổi icon")
+                val icon = app.iconCacheManager.getIcon(info, app.appRepository, dp(48))
+                val shortcuts = IOSContextMenuDialog.queryAppShortcuts(this, info.packageName)
+                actions.add(IOSContextMenuDialog.Action("Sửa tên / đổi icon") { openEditAppDialog(info) })
                 if (!locked && layoutData.dockKeys.size < 4) {
-                    popup.menu.add(0, 3, 2, "Chuyển vào Dock")
+                    actions.add(IOSContextMenuDialog.Action("Chuyển vào Dock") {
+                        moveItemToDock("home", item.id, item.componentKey)
+                    })
                 }
-                popup.menu.add(0, 4, 3, "Ẩn ứng dụng")
-                popup.menu.add(0, 5, 4, "Thông tin ứng dụng")
-                popup.menu.add(0, 6, 5, "Gỡ cài đặt")
-                popup.menu.add(0, 7, 6, "Cài đặt Launcher")
-                popup.setOnMenuItemClickListener { m ->
-                    when (m.itemId) {
-                        1 -> setEditMode(!editMode)
-                        2 -> openEditAppDialog(info)
-                        3 -> moveItemToDock("home", item.id, item.componentKey)
-                        4 -> {
-                            app.settingsStore.setAppHidden(info.componentKey, true)
-                            reloadAll()
-                        }
-                        5 -> app.appRepository.openAppInfo(info.packageName)
-                        6 -> app.appRepository.uninstallApp(info.packageName)
-                        7 -> settingsLauncher.launch(Intent(this, SettingsActivity::class.java))
-                    }
-                    true
-                }
+                actions.add(IOSContextMenuDialog.Action("Ẩn ứng dụng") {
+                    app.settingsStore.setAppHidden(info.componentKey, true)
+                    reloadAll()
+                })
+                actions.add(IOSContextMenuDialog.Action("Thông tin ứng dụng") {
+                    app.appRepository.openAppInfo(info.packageName)
+                })
+                actions.add(IOSContextMenuDialog.Action("Cài đặt Launcher") {
+                    settingsLauncher.launch(Intent(this, SettingsActivity::class.java))
+                })
+                actions.add(IOSContextMenuDialog.Action("Gỡ cài đặt", destructive = true) {
+                    app.appRepository.uninstallApp(info.packageName)
+                })
+                IOSContextMenuDialog.show(this, anchor, info.label, icon, shortcuts, launcherApps, actions)
             }
             is HomeItem.FolderItem -> {
-                popup.menu.add(0, 2, 1, "Mở thư mục")
+                actions.add(IOSContextMenuDialog.Action("Mở thư mục") {
+                    FolderOverlayDialog.show(
+                        this, item, app.appRepository, app.iconCacheManager,
+                        { launchApp(it) },
+                        { newTitle -> item.title = newTitle; saveAndRefresh() },
+                        { key -> removeAppFromFolder(pageIndex, item, key) }
+                    )
+                })
                 if (!locked) {
-                    popup.menu.add(0, 3, 2, "Giải tán thư mục")
+                    actions.add(IOSContextMenuDialog.Action("Giải tán thư mục", destructive = true) {
+                        ungroupFolder(pageIndex, item)
+                    })
                 }
-                popup.setOnMenuItemClickListener { m ->
-                    when (m.itemId) {
-                        1 -> setEditMode(!editMode)
-                        2 -> FolderOverlayDialog.show(
-                            this, item, app.appRepository, app.iconCacheManager,
-                            { launchApp(it) },
-                            { newTitle -> item.title = newTitle; saveAndRefresh() },
-                            { key -> removeAppFromFolder(pageIndex, item, key) }
-                        )
-                        3 -> ungroupFolder(pageIndex, item)
-                    }
-                    true
-                }
+                IOSContextMenuDialog.show(this, anchor, item.title, actions = actions)
             }
             is HomeItem.WidgetItem -> {
-                popup.menu.add(0, 2, 1, "Xóa Widget")
-                popup.setOnMenuItemClickListener { m ->
-                    when (m.itemId) {
-                        1 -> setEditMode(!editMode)
-                        2 -> removeWidget(pageIndex, item)
-                    }
-                    true
+                actions.add(IOSContextMenuDialog.Action("Xóa Widget", destructive = true) {
+                    removeWidget(pageIndex, item)
+                })
+                IOSContextMenuDialog.show(this, anchor, "Widget Android", actions = actions)
+            }
+            is HomeItem.BuiltInWidgetItem -> {
+                if (item.widgetType == IOSWidgetType.NOTES_4X2) {
+                    actions.add(IOSContextMenuDialog.Action("Sửa ghi chú") {
+                        IOSBuiltInWidgetView.showEditNoteDialog(this, app.settingsStore) {
+                            refreshVisiblePages()
+                        }
+                    })
                 }
+                actions.add(IOSContextMenuDialog.Action("Xóa Widget", destructive = true) {
+                    layoutData.pages.getOrNull(pageIndex)?.items?.remove(item)
+                    saveAndRefresh()
+                })
+                IOSContextMenuDialog.show(this, anchor, item.widgetType.displayName, actions = actions)
             }
         }
-        popup.show()
     }
 
     private fun showDockAppMenu(appInfo: AppInfo, anchor: View) {
         val locked = app.settingsStore.loadSettings().lockLayout
-        val popup = PopupMenu(this, anchor)
+        val icon = app.iconCacheManager.getIcon(appInfo, app.appRepository, dp(48))
+        val shortcuts = IOSContextMenuDialog.queryAppShortcuts(this, appInfo.packageName)
+        val actions = mutableListOf<IOSContextMenuDialog.Action>()
         if (!locked) {
-            popup.menu.add(0, 1, 0, if (editMode) "Xong sắp xếp" else "Sắp xếp màn hình")
-            popup.menu.add(0, 2, 1, "Bỏ khỏi Dock")
+            actions.add(IOSContextMenuDialog.Action(if (editMode) "Xong sắp xếp" else "Sắp xếp màn hình") {
+                setEditMode(!editMode)
+            })
+            actions.add(IOSContextMenuDialog.Action("Bỏ khỏi Dock") {
+                layoutData.dockKeys.remove(appInfo.componentKey)
+                val settings = app.settingsStore.loadSettings()
+                val (p, x, y) = findFirstEmptyCell(layoutData, settings.gridColumns, settings.gridRows, 1, 1)
+                ensurePage(layoutData, p)
+                layoutData.pages[p].items.add(
+                    HomeItem.AppShortcut(UUID.randomUUID().toString(), appInfo.componentKey, x, y)
+                )
+                saveAndRefresh()
+            })
         }
-        popup.menu.add(0, 3, 2, "Sửa tên / đổi icon")
-        popup.menu.add(0, 4, 3, "Ẩn ứng dụng")
-        popup.menu.add(0, 5, 4, "Thông tin ứng dụng")
-        popup.setOnMenuItemClickListener { m ->
-            when (m.itemId) {
-                1 -> setEditMode(!editMode)
-                2 -> {
-                    layoutData.dockKeys.remove(appInfo.componentKey)
-                    val settings = app.settingsStore.loadSettings()
-                    val (p, x, y) = findFirstEmptyCell(layoutData, settings.gridColumns, settings.gridRows, 1, 1)
-                    ensurePage(layoutData, p)
-                    layoutData.pages[p].items.add(
-                        HomeItem.AppShortcut(UUID.randomUUID().toString(), appInfo.componentKey, x, y)
-                    )
-                    saveAndRefresh()
-                }
-                3 -> openEditAppDialog(appInfo)
-                4 -> {
-                    app.settingsStore.setAppHidden(appInfo.componentKey, true)
-                    reloadAll()
-                }
-                5 -> app.appRepository.openAppInfo(appInfo.packageName)
-            }
-            true
-        }
-        popup.show()
+        actions.add(IOSContextMenuDialog.Action("Sửa tên / đổi icon") { openEditAppDialog(appInfo) })
+        actions.add(IOSContextMenuDialog.Action("Ẩn ứng dụng") {
+            app.settingsStore.setAppHidden(appInfo.componentKey, true)
+            reloadAll()
+        })
+        actions.add(IOSContextMenuDialog.Action("Thông tin ứng dụng") {
+            app.appRepository.openAppInfo(appInfo.packageName)
+        })
+        IOSContextMenuDialog.show(this, anchor, appInfo.label, icon, shortcuts, launcherApps, actions)
     }
 
     private fun showHomeBackgroundMenu() {
-        val popup = PopupMenu(this, mainColumn)
-        if (!app.settingsStore.loadSettings().lockLayout) {
-            popup.menu.add(0, 1, 0, if (editMode) "Xong sắp xếp" else "Sắp xếp màn hình")
-            popup.menu.add(0, 2, 1, "Thêm Widget")
+        val locked = app.settingsStore.loadSettings().lockLayout
+        val actions = mutableListOf<IOSContextMenuDialog.Action>()
+        if (!locked) {
+            actions.add(IOSContextMenuDialog.Action(if (editMode) "Xong sắp xếp" else "Sắp xếp màn hình") {
+                setEditMode(!editMode)
+            })
+            actions.add(IOSContextMenuDialog.Action("Thêm Widget") { openWidgetPicker() })
         }
-        popup.menu.add(0, 3, 2, "Cài đặt Launcher")
-        popup.setOnMenuItemClickListener { m ->
-            when (m.itemId) {
-                1 -> setEditMode(!editMode)
-                2 -> openWidgetPicker()
-                3 -> settingsLauncher.launch(Intent(this, SettingsActivity::class.java))
+        actions.add(IOSContextMenuDialog.Action("Trung tâm điều khiển") { controlCenterView.show() })
+        actions.add(IOSContextMenuDialog.Action("Đổi hình nền") {
+            try {
+                startActivity(Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), "Chọn hình nền"))
+            } catch (_: Exception) {
             }
-            true
-        }
-        popup.show()
+        })
+        actions.add(IOSContextMenuDialog.Action("Cài đặt Launcher") {
+            settingsLauncher.launch(Intent(this, SettingsActivity::class.java))
+        })
+        IOSContextMenuDialog.show(this, mainColumn, "Màn hình chính", actions = actions)
     }
 
     private fun openEditAppDialog(appInfo: AppInfo) {
@@ -777,7 +880,6 @@ class LauncherActivity : AppCompatActivity() {
         val targetPage = layoutData.pages.getOrNull(targetPageIdx) ?: return
 
         if (dragged is HomeItem.AppShortcut && targetItem is HomeItem.AppShortcut) {
-            // Merge two apps into a new Folder!
             val folder = HomeItem.FolderItem(
                 id = UUID.randomUUID().toString(),
                 title = getString(R.string.folder_default_name),
@@ -832,20 +934,39 @@ class LauncherActivity : AppCompatActivity() {
 
     private fun openWidgetPicker() {
         val settings = app.settingsStore.loadSettings()
-        WidgetPickerDialog.show(this, settings.gridColumns, settings.gridRows) { info, spanX, spanY ->
-            val widgetId = appWidgetHost.allocateAppWidgetId()
-            val allowed = appWidgetManager.bindAppWidgetIdIfAllowed(widgetId, info.provider)
-            if (allowed) {
-                configureOrPlaceWidget(widgetId, info, spanX, spanY)
-            } else {
-                pendingWidgetInfo = Triple(widgetId, info, spanX to spanY)
-                val bindIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).apply {
-                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
-                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
+        WidgetPickerDialog.show(
+            context = this,
+            gridCols = settings.gridColumns,
+            gridRows = settings.gridRows,
+            onBuiltInSelected = { type -> insertBuiltInWidget(type) },
+            onSelected = { info, spanX, spanY ->
+                val widgetId = appWidgetHost.allocateAppWidgetId()
+                val allowed = appWidgetManager.bindAppWidgetIdIfAllowed(widgetId, info.provider)
+                if (allowed) {
+                    configureOrPlaceWidget(widgetId, info, spanX, spanY)
+                } else {
+                    pendingWidgetInfo = Triple(widgetId, info, spanX to spanY)
+                    val bindIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).apply {
+                        putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+                        putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
+                    }
+                    bindWidgetLauncher.launch(bindIntent)
                 }
-                bindWidgetLauncher.launch(bindIntent)
             }
-        }
+        )
+    }
+
+    private fun insertBuiltInWidget(type: IOSWidgetType) {
+        val settings = app.settingsStore.loadSettings()
+        val spanX = type.defaultSpanX.coerceAtMost(settings.gridColumns)
+        val spanY = type.defaultSpanY.coerceAtMost(settings.gridRows)
+        val (pageIdx, x, y) = findFirstEmptyCell(layoutData, settings.gridColumns, settings.gridRows, spanX, spanY)
+        ensurePage(layoutData, pageIdx)
+        layoutData.pages[pageIdx].items.add(
+            HomeItem.BuiltInWidgetItem(UUID.randomUUID().toString(), type, x, y, spanX, spanY)
+        )
+        saveAndRefresh()
+        viewPager.setCurrentItem(todayOffset() + pageIdx, true)
     }
 
     private fun configureOrPlaceWidget(
@@ -887,7 +1008,7 @@ class LauncherActivity : AppCompatActivity() {
             )
         )
         saveAndRefresh()
-        viewPager.setCurrentItem(pageIdx, true)
+        viewPager.setCurrentItem(todayOffset() + pageIdx, true)
     }
 
     private fun removeWidget(pageIndex: Int, item: HomeItem.WidgetItem) {
@@ -949,15 +1070,4 @@ class LauncherActivity : AppCompatActivity() {
 
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
-}
-
-private object LayoutStorageHelper {
-    fun buildDefault(
-        apps: List<AppInfo>,
-        settings: com.personal.ioslauncher.data.model.LauncherSettings
-    ): LauncherLayout {
-        return com.personal.ioslauncher.data.repo.LayoutStorage.buildDefaultLayout(
-            apps, settings.gridColumns, settings.gridRows
-        )
-    }
 }

@@ -72,5 +72,15 @@
             android:screenOrientation="portrait"
             android:theme="@style/Theme.IOSLauncher.Settings" />
 
+        <service
+            android:name=".service.LauncherNotificationService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
     </application>
 </manifest>

@@ -3,6 +3,7 @@ package com.personal.ioslauncher
 import com.personal.ioslauncher.data.model.AppInfo
 import com.personal.ioslauncher.data.model.HomeItem
 import com.personal.ioslauncher.data.model.HomePage
+import com.personal.ioslauncher.data.model.IOSWidgetType
 import com.personal.ioslauncher.data.model.LauncherLayout
 import com.personal.ioslauncher.data.repo.LayoutStorage
 import org.junit.Assert.assertEquals
@@ -26,7 +27,8 @@ class LayoutStorageTest {
                             1,
                             0
                         ),
-                        HomeItem.WidgetItem("w1", 42, "com.clock/Widget", 0, 2, 4, 2)
+                        HomeItem.WidgetItem("w1", 42, "com.clock/Widget", 0, 2, 4, 2),
+                        HomeItem.BuiltInWidgetItem("bw1", IOSWidgetType.CLOCK_2X2, 0, 4, 2, 2)
                     )
                 )
             ),
@@ -39,7 +41,7 @@ class LayoutStorageTest {
         assertEquals(listOf("com.phone/Main", "com.sms/Main"), restored.dockKeys)
         assertEquals(1, restored.pages.size)
         val items = restored.pages[0].items
-        assertEquals(3, items.size)
+        assertEquals(4, items.size)
 
         val app = items[0] as HomeItem.AppShortcut
         assertEquals("com.example.a/Main", app.componentKey)
@@ -52,10 +54,15 @@ class LayoutStorageTest {
         assertEquals(42, widget.appWidgetId)
         assertEquals(4, widget.spanX)
         assertEquals(2, widget.spanY)
+
+        val builtIn = items[3] as HomeItem.BuiltInWidgetItem
+        assertEquals(IOSWidgetType.CLOCK_2X2, builtIn.widgetType)
+        assertEquals(2, builtIn.spanX)
+        assertEquals(2, builtIn.spanY)
     }
 
     @Test
-    fun buildDefaultLayoutFillsDockAndPages() {
+    fun buildDefaultLayoutIncludesIosWidgetsAndDock() {
         val apps = listOf(
             AppInfo("com.android.dialer", "Main", "Điện thoại"),
             AppInfo("com.android.mms", "Main", "Tin nhắn"),
@@ -67,6 +74,10 @@ class LayoutStorageTest {
         val layout = LayoutStorage.buildDefaultLayout(apps, cols = 4, rows = 6)
         assertEquals(4, layout.dockKeys.size)
         assertTrue(layout.pages.isNotEmpty())
-        assertEquals(2, layout.pages[0].items.size)
+        val items = layout.pages[0].items
+        // 2 built-in widgets (CLOCK_2X2 + CALENDAR_2X2) + 2 remaining apps
+        assertEquals(4, items.size)
+        assertTrue(items[0] is HomeItem.BuiltInWidgetItem)
+        assertTrue(items[1] is HomeItem.BuiltInWidgetItem)
     }
 }

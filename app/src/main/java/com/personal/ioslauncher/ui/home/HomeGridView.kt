@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetHostView
 import android.content.ClipData
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Build
 import android.text.TextUtils
 import android.util.AttributeSet
@@ -21,9 +22,13 @@ import android.widget.TextView
 import com.personal.ioslauncher.R
 import com.personal.ioslauncher.data.model.AppInfo
 import com.personal.ioslauncher.data.model.HomeItem
+import com.personal.ioslauncher.data.model.IOSWidgetType
 import com.personal.ioslauncher.data.model.LauncherSettings
 import com.personal.ioslauncher.data.repo.AppRepository
+import com.personal.ioslauncher.data.repo.SettingsStore
 import com.personal.ioslauncher.icons.IconCacheManager
+import com.personal.ioslauncher.service.LauncherNotificationService
+import com.personal.ioslauncher.ui.widget.IOSBuiltInWidgetView
 import kotlin.math.floor
 
 class HomeGridView @JvmOverloads constructor(
@@ -46,6 +51,8 @@ class HomeGridView @JvmOverloads constructor(
         fun onDropOnEmptyCell(payload: DragPayload, targetPage: Int, cellX: Int, cellY: Int)
         fun onDropOnItem(payload: DragPayload, targetPage: Int, targetItem: HomeItem)
         fun onDragEdge(direction: Int) // -1 left, +1 right
+        fun onBuiltInWidgetUpdated()
+        fun onBuiltInWidgetTap(type: IOSWidgetType)
     }
 
     var listener: Listener? = null
@@ -55,6 +62,8 @@ class HomeGridView @JvmOverloads constructor(
     private var showLabels: Boolean = true
     private var editMode: Boolean = false
     private var lowRamMode: Boolean = false
+    private var darkGlassTheme: Boolean = false
+    private var showNotificationBadges: Boolean = true
     private var lastEdgeTime: Long = 0L
 
     private val itemsList = mutableListOf<HomeItem>()
@@ -72,6 +81,7 @@ class HomeGridView @JvmOverloads constructor(
         pageIndex: Int,
         items: List<HomeItem>,
         settings: LauncherSettings,
+        settingsStore: SettingsStore,
         editMode: Boolean,
         appRepository: AppRepository,
         iconCache: IconCacheManager,
@@ -83,6 +93,8 @@ class HomeGridView @JvmOverloads constructor(
         this.showLabels = settings.showLabels
         this.editMode = editMode
         this.lowRamMode = settings.lowRamMode
+        this.darkGlassTheme = settings.darkGlassTheme
+        this.showNotificationBadges = settings.showNotificationBadges
 
         itemsList.clear()
         itemsList.addAll(items)
@@ -103,10 +115,13 @@ class HomeGridView @JvmOverloads constructor(
                 is HomeItem.WidgetItem -> {
                     createWidgetWrapper(item, widgetViewProvider(item))
                 }
+                is HomeItem.BuiltInWidgetItem -> {
+                    createBuiltInWidgetWrapper(item, settingsStore)
+                }
             }
             itemViews[view] = item
             addView(view)
-            if (editMode && !lowRamMode && item !is HomeItem.WidgetItem) {
+            if (editMode && !lowRamMode && item !is HomeItem.WidgetItem && item !is HomeItem.BuiltInWidgetItem) {
                 startJiggle(view)
             }
         }
@@ -158,6 +173,11 @@ class HomeGridView @JvmOverloads constructor(
 
         if (editMode) {
             wrapper.addView(createJiggleBadge { listener?.onItemLongClick(item, it) })
+        } else if (showNotificationBadges) {
+            val count = LauncherNotificationService.getCount(app.packageName)
+            if (count > 0) {
+                wrapper.addView(createNotificationBadge(count))
+            }
         }
 
         wrapper.setOnClickListener {
@@ -198,7 +218,9 @@ class HomeGridView @JvmOverloads constructor(
 
         val previewBox = FrameLayout(context).apply {
             layoutParams = LinearLayout.LayoutParams(iconSizePx, iconSizePx)
-            setBackgroundResource(R.drawable.bg_folder_preview)
+            setBackgroundResource(
+                if (darkGlassTheme) R.drawable.bg_folder_preview_dark else R.drawable.bg_folder_preview
+            )
             setPadding(dp(6), dp(6), dp(6), dp(6))
         }
 
@@ -244,6 +266,13 @@ class HomeGridView @JvmOverloads constructor(
 
         if (editMode) {
             wrapper.addView(createJiggleBadge { listener?.onItemLongClick(item, it) })
+        } else if (showNotificationBadges) {
+            val totalCount = item.appKeys.mapNotNull { appRepository.getApp(it)?.packageName }
+                .distinct()
+                .sumOf { LauncherNotificationService.getCount(it) }
+            if (totalCount > 0) {
+                wrapper.addView(createNotificationBadge(totalCount))
+            }
         }
 
         wrapper.setOnClickListener {
@@ -258,6 +287,41 @@ class HomeGridView @JvmOverloads constructor(
             true
         }
         return wrapper
+    }
+
+    private fun createBuiltInWidgetWrapper(
+        item: HomeItem.BuiltInWidgetItem,
+        settingsStore: SettingsStore
+    ): View {
+        val frame = FrameLayout(context).apply {
+            setPadding(dp(6), dp(6), dp(6), dp(8))
+        }
+        val widgetView = IOSBuiltInWidgetView.create(
+            context = context,
+            type = item.widgetType,
+            darkGlass = darkGlassTheme,
+            settingsStore = settingsStore,
+            onNoteUpdated = { listener?.onBuiltInWidgetUpdated() },
+            onWidgetTap = { type ->
+                if (editMode) {
+                    listener?.onItemLongClick(item, frame)
+                } else {
+                    listener?.onBuiltInWidgetTap(type)
+                }
+            }
+        )
+        widgetView.setOnLongClickListener {
+            listener?.onItemLongClick(item, frame)
+            true
+        }
+        frame.addView(
+            widgetView,
+            FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+        )
+        if (editMode) {
+            frame.addView(createJiggleBadge { listener?.onItemLongClick(item, it) })
+        }
+        return frame
     }
 
     private fun createWidgetWrapper(item: HomeItem.WidgetItem, hostView: AppWidgetHostView?): View {
@@ -306,6 +370,27 @@ class HomeGridView @JvmOverloads constructor(
                 topMargin = dp(2)
             }
             setOnClickListener(onClick)
+        }
+    }
+
+    private fun createNotificationBadge(count: Int): TextView {
+        val label = if (count > 99) "99+" else count.toString()
+        val sz = dp(20)
+        return TextView(context).apply {
+            text = label
+            textSize = 10.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            minWidth = sz
+            setPadding(dp(5), 0, dp(5), 0)
+            setBackgroundResource(R.drawable.bg_notification_badge)
+            layoutParams = FrameLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, sz, Gravity.TOP or Gravity.END
+            ).apply {
+                marginEnd = dp(8)
+                topMargin = dp(2)
+            }
         }
     }
 

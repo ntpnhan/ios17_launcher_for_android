@@ -4,12 +4,18 @@ Lightweight iOS-style Android launcher written in Kotlin with pure Android Views
 
 ## Features
 
-- **4-Layer Icon Engine**
-  1. **System Icons + Auto Squircle**: Automatically normalizes installed app icons into smooth iOS-style squircles.
+- **4-Layer Icon Engine (Smart Borderless Squircle)**
+  1. **System Icons + Auto Squircle**: Automatically extracts dominant edge colors for filled/round icons (no ugly white borders) and picks dark/light tiles for transparent silhouettes.
   2. **Built-in Vector Icons & Dynamic Icons**: 16 lightweight vector icons for common system apps plus real-time **Dynamic Calendar** (Vietnamese day-of-week & date) and **Dynamic Clock** (live hour/minute hands, optional second hand).
   3. **External Icon Pack Support**: Reads standard `appfilter.xml` icon packs (Nova / ADW / Lawnchair / GO).
   4. **Per-App Customization**: Rename any app and pick a custom image icon from your gallery.
 - **Home Screen, Dock & Folders**: Customizable grid (`4×5`, `4×6`, `5×6`), fixed 4-icon Dock, drag-and-drop reordering, edge-to-page dragging, and drag-to-merge **iOS Folders**.
+- **Built-in iOS 17 Widgets & Android Widgets**: Includes **Clock 2×2**, **Calendar 2×2**, **Battery & RAM 2×2**, and editable **Quick Notes 4×2** alongside standard Android `AppWidget` support.
+- **Control Center**: Swipe down from the top-right corner for connectivity shortcuts, media controls, brightness & volume sliders, flashlight, ringer mode, camera, calculator, wallpaper picker, and settings.
+- **Notification Badges**: iOS-style red circular badge counts on Home screen icons, Dock icons, and Folders via `NotificationListenerService`.
+- **Haptic Touch Context Menu**: Styled iOS 17 action sheet with haptic feedback and native Android App Shortcuts.
+- **Today View**: Optional leftmost page with Spotlight search bar, large clock & Vietnamese date, Calendar, Battery & RAM, Quick Notes, and Suggested Apps.
+- **Dark Glass Theme & Wallpaper Shortcut**: Toggle between light and dark frosted glass styling for Dock, Folders, Search pill, and built-in widgets.
 - **Spotlight Search**: Swipe down on the home screen (or tap the Search pill) for instant Vietnamese accent-insensitive search with initial-letter matching (e.g., `cd` → *Cài đặt*).
 - **App Library**: Rightmost page featuring both auto-grouped **Category Folders** (including popular Vietnamese apps) and an **A–Z List**.
 - **Android Widgets**: Supports adding and removing standard `AppWidget` items directly on home pages.

@@ -106,16 +106,63 @@ class SettingsActivity : AppCompatActivity() {
         g2.addView(createActionRow("Gói icon bên ngoài (Icon Pack)", packSubtitle) {
             showIconPackPicker()
         })
+        g2.addView(createDivider())
+        g2.addView(createSwitchRow(
+            "Chủ đề kính tối (Dark Glass)",
+            "Áp dụng cho Dock, Thư mục, Widget iOS",
+            settings.darkGlassTheme
+        ) { checked ->
+            app.settingsStore.saveSettings(app.settingsStore.loadSettings().copy(darkGlassTheme = checked))
+            setResult(RESULT_OK)
+        })
+        g2.addView(createDivider())
+        g2.addView(createActionRow("Đổi hình nền", "Mở bộ chọn hình nền của máy") {
+            try {
+                startActivity(Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), "Chọn hình nền"))
+            } catch (_: Exception) {
+                Toast.makeText(this, "Không mở được trình chọn hình nền", Toast.LENGTH_SHORT).show()
+            }
+        })
         content.addView(g2)
 
         // Group 3: Layout
-        content.addView(createSectionLabel("BỐ CỤC MÀN HÌNH CHÍNH"))
+        content.addView(createSectionLabel("BỐ CỤC & TÍNH NĂNG iOS 17"))
         val g3 = createGroup()
         g3.addView(createActionRow(
             "Lưới biểu tượng",
             "${settings.gridColumns} cột × ${settings.gridRows} hàng"
         ) {
             showGridPicker()
+        })
+        g3.addView(createDivider())
+        g3.addView(createSwitchRow(
+            "Trang Today View (bên trái)",
+            "Hiển thị Đồng hồ, Pin/RAM, Ghi chú nhanh",
+            settings.enableTodayView
+        ) { checked ->
+            app.settingsStore.saveSettings(app.settingsStore.loadSettings().copy(enableTodayView = checked))
+            setResult(RESULT_OK)
+        })
+        g3.addView(createDivider())
+        g3.addView(createSwitchRow(
+            "Chấm đỏ thông báo (Badges)",
+            "Hiển thị số thông báo trên icon ứng dụng",
+            settings.showNotificationBadges
+        ) { checked ->
+            app.settingsStore.saveSettings(app.settingsStore.loadSettings().copy(showNotificationBadges = checked))
+            setResult(RESULT_OK)
+        })
+        g3.addView(createDivider())
+        val notifGranted = com.personal.ioslauncher.service.LauncherNotificationService.isPermissionGranted(this)
+        g3.addView(createActionRow(
+            "Quyền đọc thông báo cho Badges",
+            if (notifGranted) "Đã cấp quyền" else "Chưa cấp quyền — chạm để bật"
+        ) {
+            try {
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            } catch (_: Exception) {
+                Toast.makeText(this, "Không mở được cài đặt thông báo", Toast.LENGTH_SHORT).show()
+            }
         })
         g3.addView(createDivider())
         g3.addView(createSwitchRow(

@@ -3,6 +3,7 @@ package com.personal.ioslauncher.ui.widget
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
+import android.graphics.Typeface
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.ImageView
@@ -10,6 +11,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import com.personal.ioslauncher.data.model.IOSWidgetType
 
 object WidgetPickerDialog {
 
@@ -17,25 +19,9 @@ object WidgetPickerDialog {
         context: Context,
         gridCols: Int,
         gridRows: Int,
+        onBuiltInSelected: (IOSWidgetType) -> Unit = {},
         onSelected: (provider: AppWidgetProviderInfo, spanX: Int, spanY: Int) -> Unit
     ) {
-        val manager = AppWidgetManager.getInstance(context)
-        val providers = try {
-            manager.installedProviders
-                .sortedBy { it.loadLabel(context.packageManager).lowercase() }
-        } catch (_: Exception) {
-            emptyList()
-        }
-
-        if (providers.isEmpty()) {
-            AlertDialog.Builder(context)
-                .setTitle("Thêm Widget")
-                .setMessage("Không tìm thấy widget nào trên thiết bị.")
-                .setPositiveButton("Đóng", null)
-                .show()
-            return
-        }
-
         val density = context.resources.displayMetrics.density
         val pad = (16 * density).toInt()
         val container = LinearLayout(context).apply {
@@ -44,8 +30,61 @@ object WidgetPickerDialog {
         }
 
         val dialogRef = arrayOfNulls<AlertDialog>(1)
-        val cellDp = 72f
 
+        // Section 1: iOS 17 Built-in Widgets
+        container.addView(TextView(context).apply {
+            text = "WIDGET iOS 17 TÍCH HỢP"
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(0xFF007AFF.toInt())
+            setPadding(0, (6 * density).toInt(), 0, (6 * density).toInt())
+        })
+        for (type in IOSWidgetType.entries) {
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, (9 * density).toInt(), 0, (9 * density).toInt())
+                isClickable = true
+                isFocusable = true
+                setBackgroundResource(android.R.drawable.list_selector_background)
+                setOnClickListener {
+                    dialogRef[0]?.dismiss()
+                    onBuiltInSelected(type)
+                }
+            }
+            row.addView(TextView(context).apply {
+                text = type.displayName
+                textSize = 15.5f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(0xFF1C1C1E.toInt())
+            })
+            row.addView(TextView(context).apply {
+                text = "${type.description}  •  ${type.defaultSpanX}×${type.defaultSpanY}"
+                textSize = 12f
+                setTextColor(0xFF6E6E73.toInt())
+            })
+            container.addView(row)
+        }
+
+        // Section 2: System Android Widgets
+        val manager = AppWidgetManager.getInstance(context)
+        val providers = try {
+            manager.installedProviders
+                .sortedBy { it.loadLabel(context.packageManager).lowercase() }
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+        if (providers.isNotEmpty()) {
+            container.addView(TextView(context).apply {
+                text = "WIDGET ANDROID HỆ THỐNG"
+                textSize = 11.5f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(0xFF6E6E73.toInt())
+                setPadding(0, (14 * density).toInt(), 0, (6 * density).toInt())
+            })
+        }
+
+        val cellDp = 72f
         for (info in providers) {
             val label = info.loadLabel(context.packageManager)
             val spanX = ((info.minWidth / density + 30f) / cellDp).toInt().coerceIn(1, gridCols)
@@ -79,18 +118,16 @@ object WidgetPickerDialog {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
-            val title = TextView(context).apply {
+            textCol.addView(TextView(context).apply {
                 text = label
                 textSize = 15f
                 setTextColor(0xFF1C1C1E.toInt())
-            }
-            val sub = TextView(context).apply {
+            })
+            textCol.addView(TextView(context).apply {
                 text = "${info.provider.packageName}  •  ${spanX}×${spanY}"
                 textSize = 12f
                 setTextColor(0xFF6E6E73.toInt())
-            }
-            textCol.addView(title)
-            textCol.addView(sub)
+            })
 
             row.addView(icon)
             row.addView(textCol)

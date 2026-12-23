@@ -4,6 +4,7 @@ import android.content.Context
 import com.personal.ioslauncher.data.model.AppInfo
 import com.personal.ioslauncher.data.model.HomeItem
 import com.personal.ioslauncher.data.model.HomePage
+import com.personal.ioslauncher.data.model.IOSWidgetType
 import com.personal.ioslauncher.data.model.LauncherLayout
 import org.json.JSONArray
 import org.json.JSONObject
@@ -78,6 +79,10 @@ class LayoutStorage(private val file: File) {
                             itemObj.put("widgetId", item.appWidgetId)
                             itemObj.put("provider", item.providerComponent)
                         }
+                        is HomeItem.BuiltInWidgetItem -> {
+                            itemObj.put("type", "ios_widget")
+                            itemObj.put("widgetType", item.widgetType.name)
+                        }
                     }
                     itemsArr.put(itemObj)
                 }
@@ -144,6 +149,15 @@ class LayoutStorage(private val file: File) {
                                         )
                                     }
                                 }
+                                "ios_widget" -> {
+                                    val typeName = obj.optString("widgetType")
+                                    val widgetType = IOSWidgetType.entries.firstOrNull { it.name == typeName }
+                                    if (widgetType != null) {
+                                        items.add(
+                                            HomeItem.BuiltInWidgetItem(id, widgetType, x, y, spanX, spanY)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -189,26 +203,72 @@ class LayoutStorage(private val file: File) {
             }
 
             val remaining = apps.filter { it.componentKey !in usedKeys }
-            val pageCapacity = (cols * rows).coerceAtLeast(1)
             val pages = mutableListOf<HomePage>()
-            if (remaining.isEmpty()) {
-                pages.add(HomePage(0))
-            } else {
-                remaining.chunked(pageCapacity).forEachIndexed { pageIndex, chunk ->
+            val page0Items = mutableListOf<HomeItem>()
+
+            // Top row on Page 0: iOS 17 Clock (2x2) + Calendar (2x2)
+            var page0AppCapacity = (cols * rows).coerceAtLeast(1)
+            if (cols >= 4 && rows >= 4) {
+                page0Items.add(
+                    HomeItem.BuiltInWidgetItem(
+                        id = UUID.randomUUID().toString(),
+                        widgetType = IOSWidgetType.CLOCK_2X2,
+                        cellX = 0,
+                        cellY = 0
+                    )
+                )
+                page0Items.add(
+                    HomeItem.BuiltInWidgetItem(
+                        id = UUID.randomUUID().toString(),
+                        widgetType = IOSWidgetType.CALENDAR_2X2,
+                        cellX = 2,
+                        cellY = 0
+                    )
+                )
+                page0AppCapacity = cols * (rows - 2)
+                val firstBatch = remaining.take(page0AppCapacity)
+                firstBatch.forEachIndexed { idx, app ->
+                    val x = idx % cols
+                    val y = 2 + (idx / cols)
+                    page0Items.add(
+                        HomeItem.AppShortcut(UUID.randomUUID().toString(), app.componentKey, x, y)
+                    )
+                }
+                pages.add(HomePage(0, page0Items))
+                val rest = remaining.drop(page0AppCapacity)
+                val fullCap = (cols * rows).coerceAtLeast(1)
+                rest.chunked(fullCap).forEachIndexed { idx, chunk ->
                     val items = mutableListOf<HomeItem>()
-                    chunk.forEachIndexed { idx, app ->
-                        val x = idx % cols
-                        val y = idx / cols
+                    chunk.forEachIndexed { ci, app ->
                         items.add(
                             HomeItem.AppShortcut(
-                                id = UUID.randomUUID().toString(),
-                                componentKey = app.componentKey,
-                                cellX = x,
-                                cellY = y
+                                UUID.randomUUID().toString(),
+                                app.componentKey,
+                                ci % cols,
+                                ci / cols
                             )
                         )
                     }
-                    pages.add(HomePage(pageIndex, items))
+                    pages.add(HomePage(idx + 1, items))
+                }
+            } else {
+                if (remaining.isEmpty()) {
+                    pages.add(HomePage(0))
+                } else {
+                    remaining.chunked(page0AppCapacity).forEachIndexed { pageIndex, chunk ->
+                        val items = mutableListOf<HomeItem>()
+                        chunk.forEachIndexed { idx, app ->
+                            items.add(
+                                HomeItem.AppShortcut(
+                                    UUID.randomUUID().toString(),
+                                    app.componentKey,
+                                    idx % cols,
+                                    idx / cols
+                                )
+                            )
+                        }
+                        pages.add(HomePage(pageIndex, items))
+                    }
                 }
             }
 

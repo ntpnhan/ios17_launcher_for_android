@@ -2,6 +2,7 @@ package com.personal.ioslauncher.ui.home
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Typeface
 import android.text.TextUtils
 import android.util.AttributeSet
 import android.util.TypedValue
@@ -16,6 +17,7 @@ import com.personal.ioslauncher.R
 import com.personal.ioslauncher.data.model.AppInfo
 import com.personal.ioslauncher.data.repo.AppRepository
 import com.personal.ioslauncher.icons.IconCacheManager
+import com.personal.ioslauncher.service.LauncherNotificationService
 
 class DockView @JvmOverloads constructor(
     context: Context,
@@ -49,8 +51,11 @@ class DockView @JvmOverloads constructor(
         appRepository: AppRepository,
         iconCache: IconCacheManager,
         editMode: Boolean,
-        lowRamMode: Boolean
+        lowRamMode: Boolean,
+        darkGlass: Boolean = false,
+        showBadges: Boolean = true
     ) {
+        setBackgroundResource(if (darkGlass) R.drawable.bg_dock_glass_dark else R.drawable.bg_dock_glass)
         row.removeAllViews()
         val iconSizePx = dp(58)
         for (key in dockKeys.take(4)) {
@@ -81,7 +86,7 @@ class DockView @JvmOverloads constructor(
                     setBackgroundResource(R.drawable.bg_jiggle_badge)
                     val sz = dp(20)
                     layoutParams = LayoutParams(sz, sz, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-                        marginStart = dp(22)
+                        marginEnd = dp(22)
                     }
                     setOnClickListener { listener?.onDockAppLongClick(app, it) }
                 }
@@ -91,6 +96,12 @@ class DockView @JvmOverloads constructor(
                 }
             } else {
                 slot.rotation = 0f
+                if (showBadges) {
+                    val count = LauncherNotificationService.getCount(app.packageName)
+                    if (count > 0) {
+                        slot.addView(createNotificationBadge(count))
+                    }
+                }
             }
 
             row.addView(slot)
@@ -108,6 +119,24 @@ class DockView @JvmOverloads constructor(
                 setPadding(0, dp(16), 0, dp(16))
             }
             row.addView(placeholder)
+        }
+    }
+
+    private fun createNotificationBadge(count: Int): TextView {
+        val label = if (count > 99) "99+" else count.toString()
+        val sz = dp(20)
+        return TextView(context).apply {
+            text = label
+            textSize = 10.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            minWidth = sz
+            setPadding(dp(5), 0, dp(5), 0)
+            setBackgroundResource(R.drawable.bg_notification_badge)
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, sz, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                marginStart = dp(22)
+            }
         }
     }
 

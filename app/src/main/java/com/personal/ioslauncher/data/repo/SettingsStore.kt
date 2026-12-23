@@ -24,7 +24,10 @@ class SettingsStore(context: Context) {
             iconPackPackage = prefs.getString(KEY_ICON_PACK, "") ?: "",
             lockLayout = prefs.getBoolean(KEY_LOCK_LAYOUT, false),
             lowRamMode = prefs.getBoolean(KEY_LOW_RAM_MODE, defaultLowRam),
-            showClockSecondHand = prefs.getBoolean(KEY_CLOCK_SECONDS, false)
+            showClockSecondHand = prefs.getBoolean(KEY_CLOCK_SECONDS, false),
+            darkGlassTheme = prefs.getBoolean(KEY_DARK_GLASS, false),
+            enableTodayView = prefs.getBoolean(KEY_TODAY_VIEW, true),
+            showNotificationBadges = prefs.getBoolean(KEY_NOTIFICATION_BADGES, true)
         )
     }
 
@@ -39,7 +42,18 @@ class SettingsStore(context: Context) {
             .putBoolean(KEY_LOCK_LAYOUT, settings.lockLayout)
             .putBoolean(KEY_LOW_RAM_MODE, settings.lowRamMode)
             .putBoolean(KEY_CLOCK_SECONDS, settings.showClockSecondHand)
+            .putBoolean(KEY_DARK_GLASS, settings.darkGlassTheme)
+            .putBoolean(KEY_TODAY_VIEW, settings.enableTodayView)
+            .putBoolean(KEY_NOTIFICATION_BADGES, settings.showNotificationBadges)
             .apply()
+    }
+
+    fun getQuickNote(): String {
+        return prefs.getString(KEY_QUICK_NOTE, DEFAULT_NOTE) ?: DEFAULT_NOTE
+    }
+
+    fun setQuickNote(note: String) {
+        prefs.edit().putString(KEY_QUICK_NOTE, note.trim()).apply()
     }
 
     fun getHiddenApps(): Set<String> {
@@ -113,9 +127,14 @@ class SettingsStore(context: Context) {
         private const val KEY_LOCK_LAYOUT = "lock_layout"
         private const val KEY_LOW_RAM_MODE = "low_ram_mode"
         private const val KEY_CLOCK_SECONDS = "show_clock_second_hand"
+        private const val KEY_DARK_GLASS = "dark_glass_theme"
+        private const val KEY_TODAY_VIEW = "enable_today_view"
+        private const val KEY_NOTIFICATION_BADGES = "show_notification_badges"
+        private const val KEY_QUICK_NOTE = "quick_note_text"
         private const val KEY_HIDDEN_APPS = "hidden_apps"
         private const val KEY_CUSTOM_LABELS = "custom_labels"
         private const val KEY_RECENT_APPS = "recent_apps"
+        private const val DEFAULT_NOTE = "Chạm vào đây để viết ghi chú nhanh…"
 
         fun detectLowRamDevice(context: Context): Boolean {
             return try {
