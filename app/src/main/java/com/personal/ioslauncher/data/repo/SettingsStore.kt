@@ -27,7 +27,8 @@ class SettingsStore(context: Context) {
             showClockSecondHand = prefs.getBoolean(KEY_CLOCK_SECONDS, false),
             darkGlassTheme = prefs.getBoolean(KEY_DARK_GLASS, false),
             enableTodayView = prefs.getBoolean(KEY_TODAY_VIEW, true),
-            showNotificationBadges = prefs.getBoolean(KEY_NOTIFICATION_BADGES, true)
+            showNotificationBadges = prefs.getBoolean(KEY_NOTIFICATION_BADGES, true),
+            enableTopEdgeOverlay = prefs.getBoolean(KEY_TOP_EDGE_OVERLAY, false)
         )
     }
 
@@ -45,6 +46,7 @@ class SettingsStore(context: Context) {
             .putBoolean(KEY_DARK_GLASS, settings.darkGlassTheme)
             .putBoolean(KEY_TODAY_VIEW, settings.enableTodayView)
             .putBoolean(KEY_NOTIFICATION_BADGES, settings.showNotificationBadges)
+            .putBoolean(KEY_TOP_EDGE_OVERLAY, settings.enableTopEdgeOverlay)
             .apply()
     }
 
@@ -130,6 +132,7 @@ class SettingsStore(context: Context) {
         private const val KEY_DARK_GLASS = "dark_glass_theme"
         private const val KEY_TODAY_VIEW = "enable_today_view"
         private const val KEY_NOTIFICATION_BADGES = "show_notification_badges"
+        private const val KEY_TOP_EDGE_OVERLAY = "enable_top_edge_overlay"
         private const val KEY_QUICK_NOTE = "quick_note_text"
         private const val KEY_HIDDEN_APPS = "hidden_apps"
         private const val KEY_CUSTOM_LABELS = "custom_labels"

@@ -37,8 +37,10 @@ import com.personal.ioslauncher.data.model.HomePage
 import com.personal.ioslauncher.data.model.IOSWidgetType
 import com.personal.ioslauncher.data.model.LauncherLayout
 import com.personal.ioslauncher.service.LauncherNotificationService
+import com.personal.ioslauncher.service.TopEdgeGestureService
 import com.personal.ioslauncher.ui.applibrary.AppLibraryFragment
 import com.personal.ioslauncher.ui.controlcenter.ControlCenterOverlayView
+import com.personal.ioslauncher.ui.notifications.NotificationCenterOverlayView
 import com.personal.ioslauncher.ui.settings.EditAppDialog
 import com.personal.ioslauncher.ui.settings.SettingsActivity
 import com.personal.ioslauncher.ui.spotlight.SpotlightOverlayView
@@ -46,6 +48,8 @@ import com.personal.ioslauncher.ui.today.TodayViewFragment
 import com.personal.ioslauncher.ui.widget.IOSBuiltInWidgetView
 import com.personal.ioslauncher.ui.widget.LauncherAppWidgetHost
 import com.personal.ioslauncher.ui.widget.WidgetPickerDialog
+import com.personal.ioslauncher.util.PullDownTarget
+import com.personal.ioslauncher.util.TopPullDownHelper
 import kotlinx.coroutines.launch
 import java.util.UUID
 import kotlin.math.abs
@@ -65,6 +69,12 @@ class LauncherActivity : AppCompatActivity() {
     private lateinit var dockView: DockView
     private lateinit var spotlightView: SpotlightOverlayView
     private lateinit var controlCenterView: ControlCenterOverlayView
+    private lateinit var notificationCenterView: NotificationCenterOverlayView
+
+    private var activePullTarget: PullDownTarget? = null
+    private var pullDownStartX = 0f
+    private var pullDownStartY = 0f
+    private var pullDownDragging = false
 
     private var layoutData: LauncherLayout = LauncherLayout(mutableListOf(HomePage(0)))
     private var editMode = false
@@ -163,7 +173,23 @@ class LauncherActivity : AppCompatActivity() {
         LauncherNotificationService.onBadgesChanged = {
             runOnUiThread { refreshVisiblePages() }
         }
+        LauncherNotificationService.onNotificationsChanged = {
+            runOnUiThread {
+                if (notificationCenterView.isShowing()) {
+                    notificationCenterView.refreshContent()
+                }
+                if (controlCenterView.isShowing()) {
+                    controlCenterView.refreshState()
+                }
+            }
+        }
+        TopEdgeGestureService.sync(this, app.settingsStore.loadSettings().enableTopEdgeOverlay)
         reloadAll()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        TopEdgeGestureService.sync(this, app.settingsStore.loadSettings().enableTopEdgeOverlay)
     }
 
     override fun onStart() {
@@ -195,12 +221,13 @@ class LauncherActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         LauncherNotificationService.onBadgesChanged = null
+        LauncherNotificationService.onNotificationsChanged = null
         app.appRepository.unregisterPackageCallback(packageCallback)
         super.onDestroy()
     }
 
     fun openSpotlight() {
-        if (!controlCenterView.isShowing()) {
+        if (!controlCenterView.isShowing() && !notificationCenterView.isShowing()) {
             spotlightView.show()
         }
     }
@@ -314,6 +341,13 @@ class LauncherActivity : AppCompatActivity() {
             ViewGroup.LayoutParams.MATCH_PARENT
         ))
 
+        // iOS 17 Notification Center (Cover Sheet) overlay
+        notificationCenterView = NotificationCenterOverlayView(this)
+        rootFrame.addView(notificationCenterView, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+
         // iOS 17 Control Center overlay
         controlCenterView = ControlCenterOverlayView(this).apply {
             onOpenSettings = {
@@ -329,6 +363,7 @@ class LauncherActivity : AppCompatActivity() {
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             mainColumn.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             spotlightView.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            notificationCenterView.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             controlCenterView.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
@@ -344,7 +379,9 @@ class LauncherActivity : AppCompatActivity() {
                 velocityX: Float,
                 velocityY: Float
             ): Boolean {
-                if (e1 == null || spotlightView.isShowing() || controlCenterView.isShowing() || editMode) {
+                if (e1 == null || pullDownDragging || spotlightView.isShowing() ||
+                    controlCenterView.isShowing() || notificationCenterView.isShowing() || editMode
+                ) {
                     return false
                 }
                 val offset = todayOffset()
@@ -355,12 +392,15 @@ class LauncherActivity : AppCompatActivity() {
                 val dy = e2.y - e1.y
                 val dx = e2.x - e1.x
                 if (dy > dp(70) && abs(dy) > abs(dx) * 1.4f && velocityY > 250f) {
-                    val screenWidth = resources.displayMetrics.widthPixels
-                    // Top-right 35% swipe down opens iOS 17 Control Center; elsewhere opens Spotlight
-                    if (e1.x > screenWidth * 0.65f && e1.y < resources.displayMetrics.heightPixels * 0.45f) {
-                        controlCenterView.show()
-                    } else {
-                        spotlightView.show()
+                    val target = TopPullDownHelper.classifyPullDown(
+                        e1.x, e1.y,
+                        resources.displayMetrics.widthPixels,
+                        resources.displayMetrics.heightPixels
+                    )
+                    when (target) {
+                        PullDownTarget.CONTROL_CENTER -> controlCenterView.show()
+                        PullDownTarget.NOTIFICATION_CENTER -> notificationCenterView.show()
+                        PullDownTarget.SPOTLIGHT -> spotlightView.show()
                     }
                     return true
                 }
@@ -370,7 +410,85 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (!spotlightView.isShowing() && !controlCenterView.isShowing()) {
+        val anyOverlay = spotlightView.isShowing() ||
+            controlCenterView.isShowing() ||
+            notificationCenterView.isShowing()
+
+        if (!anyOverlay && !editMode) {
+            val offset = todayOffset()
+            val pos = viewPager.currentItem
+            val onHomePage = pos in offset until (offset + layoutData.pages.size)
+            val screenW = resources.displayMetrics.widthPixels
+            val screenH = resources.displayMetrics.heightPixels
+
+            if (onHomePage) {
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        pullDownStartX = ev.rawX
+                        pullDownStartY = ev.rawY
+                        pullDownDragging = false
+                        val candidate = TopPullDownHelper.classifyPullDown(ev.rawX, ev.rawY, screenW, screenH)
+                        activePullTarget = if (candidate == PullDownTarget.SPOTLIGHT) null else candidate
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val target = activePullTarget
+                        if (target != null) {
+                            val dy = ev.rawY - pullDownStartY
+                            val dx = ev.rawX - pullDownStartX
+                            if (!pullDownDragging && dy > dp(18) && dy > abs(dx) * 1.3f) {
+                                pullDownDragging = true
+                                when (target) {
+                                    PullDownTarget.NOTIFICATION_CENTER -> notificationCenterView.beginInteractivePull()
+                                    PullDownTarget.CONTROL_CENTER -> controlCenterView.beginInteractivePull()
+                                    PullDownTarget.SPOTLIGHT -> Unit
+                                }
+                            }
+                            if (pullDownDragging) {
+                                val fraction = (dy / (screenH * 0.28f)).coerceIn(0f, 1f)
+                                when (target) {
+                                    PullDownTarget.NOTIFICATION_CENTER -> notificationCenterView.updateInteractivePull(fraction)
+                                    PullDownTarget.CONTROL_CENTER -> controlCenterView.updateInteractivePull(fraction)
+                                    PullDownTarget.SPOTLIGHT -> Unit
+                                }
+                                return true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (pullDownDragging && (ev.actionMasked == MotionEvent.ACTION_MOVE ||
+                ev.actionMasked == MotionEvent.ACTION_UP ||
+                ev.actionMasked == MotionEvent.ACTION_CANCEL)
+        ) {
+            val screenH = resources.displayMetrics.heightPixels
+            val dy = ev.rawY - pullDownStartY
+            val target = activePullTarget
+            if (ev.actionMasked == MotionEvent.ACTION_MOVE) {
+                val fraction = (dy / (screenH * 0.28f)).coerceIn(0f, 1f)
+                when (target) {
+                    PullDownTarget.NOTIFICATION_CENTER -> notificationCenterView.updateInteractivePull(fraction)
+                    PullDownTarget.CONTROL_CENTER -> controlCenterView.updateInteractivePull(fraction)
+                    else -> Unit
+                }
+                return true
+            } else {
+                val open = ev.actionMasked == MotionEvent.ACTION_UP && dy > screenH * 0.14f
+                when (target) {
+                    PullDownTarget.NOTIFICATION_CENTER -> notificationCenterView.settleInteractivePull(open)
+                    PullDownTarget.CONTROL_CENTER -> controlCenterView.settleInteractivePull(open)
+                    else -> Unit
+                }
+                pullDownDragging = false
+                activePullTarget = null
+                return true
+            }
+        } else if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+            activePullTarget = null
+        }
+
+        if (!anyOverlay) {
             gestureDetector.onTouchEvent(ev)
         }
         return super.dispatchTouchEvent(ev)
@@ -381,6 +499,7 @@ class LauncherActivity : AppCompatActivity() {
             override fun handleOnBackPressed() {
                 val homePos = todayOffset()
                 when {
+                    notificationCenterView.isShowing() -> notificationCenterView.hide()
                     controlCenterView.isShowing() -> controlCenterView.hide()
                     spotlightView.isShowing() -> spotlightView.hide()
                     editMode -> setEditMode(false)
@@ -804,6 +923,7 @@ class LauncherActivity : AppCompatActivity() {
             })
             actions.add(IOSContextMenuDialog.Action("Thêm Widget") { openWidgetPicker() })
         }
+        actions.add(IOSContextMenuDialog.Action("Trung tâm thông báo") { notificationCenterView.show() })
         actions.add(IOSContextMenuDialog.Action("Trung tâm điều khiển") { controlCenterView.show() })
         actions.add(IOSContextMenuDialog.Action("Đổi hình nền") {
             try {

@@ -155,13 +155,59 @@ class SettingsActivity : AppCompatActivity() {
         g3.addView(createDivider())
         val notifGranted = com.personal.ioslauncher.service.LauncherNotificationService.isPermissionGranted(this)
         g3.addView(createActionRow(
-            "Quyền đọc thông báo cho Badges",
+            "Quyền đọc thông báo (Badges & Cover Sheet)",
             if (notifGranted) "Đã cấp quyền" else "Chưa cấp quyền — chạm để bật"
         ) {
             try {
                 startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
             } catch (_: Exception) {
                 Toast.makeText(this, "Không mở được cài đặt thông báo", Toast.LENGTH_SHORT).show()
+            }
+        })
+        g3.addView(createDivider())
+        val overlayGranted = Settings.canDrawOverlays(this)
+        g3.addView(createSwitchRow(
+            "Kéo từ cạnh trên kiểu iOS (mọi ứng dụng)",
+            if (overlayGranted) "Vuốt góc trên trái/phải ngay cả khi đang mở app khác"
+            else "Cần cấp quyền hiển thị trên ứng dụng khác",
+            settings.enableTopEdgeOverlay && overlayGranted
+        ) { checked ->
+            if (checked && !Settings.canDrawOverlays(this)) {
+                Toast.makeText(this, "Hãy bật quyền 'Hiển thị trên ứng dụng khác'", Toast.LENGTH_LONG).show()
+                try {
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            android.net.Uri.parse("package:$packageName")
+                        )
+                    )
+                } catch (_: Exception) {
+                }
+                renderUI()
+            } else {
+                app.settingsStore.saveSettings(
+                    app.settingsStore.loadSettings().copy(enableTopEdgeOverlay = checked)
+                )
+                com.personal.ioslauncher.service.TopEdgeGestureService.sync(this, checked)
+                setResult(RESULT_OK)
+                renderUI()
+            }
+        })
+        g3.addView(createDivider())
+        val writeSettingsGranted = Settings.System.canWrite(this)
+        g3.addView(createActionRow(
+            "Quyền chỉnh độ sáng & khóa xoay",
+            if (writeSettingsGranted) "Đã cấp quyền" else "Chưa cấp quyền — chạm để bật"
+        ) {
+            try {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                        android.net.Uri.parse("package:$packageName")
+                    )
+                )
+            } catch (_: Exception) {
+                Toast.makeText(this, "Không mở được cài đặt hệ thống", Toast.LENGTH_SHORT).show()
             }
         })
         g3.addView(createDivider())

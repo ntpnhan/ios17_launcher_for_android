@@ -11,7 +11,10 @@ Lightweight iOS-style Android launcher written in Kotlin with pure Android Views
   4. **Per-App Customization**: Rename any app and pick a custom image icon from your gallery.
 - **Home Screen, Dock & Folders**: Customizable grid (`4×5`, `4×6`, `5×6`), fixed 4-icon Dock, drag-and-drop reordering, edge-to-page dragging, and drag-to-merge **iOS Folders**.
 - **Built-in iOS 17 Widgets & Android Widgets**: Includes **Clock 2×2**, **Calendar 2×2**, **Battery & RAM 2×2**, and editable **Quick Notes 4×2** alongside standard Android `AppWidget` support.
-- **Control Center**: Swipe down from the top-right corner for connectivity shortcuts, media controls, brightness & volume sliders, flashlight, ringer mode, camera, calculator, wallpaper picker, and settings.
+- **iOS 17 Top Pull-Down Experience**:
+  - **Notification Center (Cover Sheet)**: Interactive follow-finger pull-down from top-left/center with large iOS clock & Vietnamese date, live notification cards (tap to open, dismiss / clear all), flashlight & camera buttons, and swipe-up Home Bar.
+  - **Control Center**: Interactive pull-down from top-right with live-colored connectivity toggles (Airplane, Data, Wi-Fi, Bluetooth), live Now Playing info, dual **vertical iOS pill sliders** (Brightness & Volume), Rotation Lock, Ringer mode, Flashlight, Camera, Calculator, Wallpaper, and Settings.
+  - **Optional System-Wide Top-Edge Overlay**: Enable in Settings (`SYSTEM_ALERT_WINDOW`) to pull down iOS Notification Center & Control Center from inside other apps.
 - **Notification Badges**: iOS-style red circular badge counts on Home screen icons, Dock icons, and Folders via `NotificationListenerService`.
 - **Haptic Touch Context Menu**: Styled iOS 17 action sheet with haptic feedback and native Android App Shortcuts.
 - **Today View**: Optional leftmost page with Spotlight search bar, large clock & Vietnamese date, Calendar, Battery & RAM, Quick Notes, and Suggested Apps.

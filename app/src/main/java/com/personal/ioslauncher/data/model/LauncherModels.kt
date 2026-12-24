@@ -101,7 +101,8 @@ data class LauncherSettings(
     val showClockSecondHand: Boolean = false,
     val darkGlassTheme: Boolean = false,
     val enableTodayView: Boolean = true,
-    val showNotificationBadges: Boolean = true
+    val showNotificationBadges: Boolean = true,
+    val enableTopEdgeOverlay: Boolean = false
 )
 
 data class IconPackInfo(
